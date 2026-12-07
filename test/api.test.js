@@ -461,17 +461,69 @@ describe('reactions', () => {
     expect((await react(null)).json.mine).toBeNull();
   });
 
-  test('a browser without a valid dl_vid gets one, like the traffic monitor sets', async () => {
-    const { react, read } = await reactSetup();
+  test('the blog never creates a visitor ID: without a valid dl_vid a reaction is refused with a reload hint', async () => {
+    const { react, read, store, post } = await reactSetup();
     for (const visitor of ['', 'BAD;value', 'short']) {
       const res = await react('sad', { visitor });
-      expect(res.statusCode).toBe(200);
-      expect(res.cookies).toHaveLength(1);
-      const [, id] = /^dl_vid=([a-z0-9]{8,40}); Domain=\.dliu\.com; Path=\/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax$/.exec(res.cookies[0]) || [];
-      expect(id).toBeDefined();
-      expect((await read(id)).json.mine).toBe('sad');
+      expect(res.statusCode).toBe(400);
+      expect(res.cookies).toBeUndefined();
+      expect(res.json.error).toMatch(/reload/i);
     }
-    expect((await read('')).json.counts.sad).toBe(3);
+    expect((await read('')).json).toEqual({ counts: counts(0, 0, 0, 0), mine: null });
+    expect(store.reactions.get(post.id)).toBeUndefined();
+  });
+
+  describe('moving reactions from a legacy dl_vid to the signed one (dl_vprev)', () => {
+    const SIGNED = `s${'a1'.repeat(19)}b`;
+    const SIGNED_OTHER = `s${'c3'.repeat(19)}d`;
+    const CLEARED = 'dl_vprev=; Domain=.dliu.com; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax';
+    const withCookies = (env, method, postId, vid, prev, body, ip = '203.0.113.9') => env.call(method, `/api/reactions/${postId}`, {
+      signedIn: false, origin: method === 'GET' ? null : SITE_URL, ...(body ? { body } : {}),
+      headers: { cookie: [vid && `dl_vid=${vid}`, prev && `dl_vprev=${prev}`].filter(Boolean).join('; '), 'x-blog-viewer': ip },
+    });
+
+    test('every post moves once, an existing new reaction wins, dl_vprev is cleared, and it is safe to repeat', async () => {
+      const env = await reactSetup();
+      const second = await createPost(env.call, { title: 'Second', body: 'Hi', status: 'published' });
+      const draft = await createPost(env.call, { title: 'Draft', body: 'Hi' });
+      await env.react('love');
+      await withCookies(env, 'POST', second.id, VISITOR, '', { reaction: 'like' });
+      await withCookies(env, 'POST', second.id, SIGNED, '', { reaction: 'sad' });
+      expect(env.store.reactions.get(env.post.id).visitors.has(draft.id)).toBe(false);
+
+      const res = await withCookies(env, 'GET', env.post.id, SIGNED, VISITOR);
+      expect(res.json).toEqual({ counts: counts(0, 1, 0, 0), mine: 'love' });
+      expect(res.cookies).toEqual([CLEARED]);
+      expect(env.store.reactions.get(env.post.id).visitors.has(VISITOR)).toBe(false);
+      expect(env.store.reactions.get(second.id).visitors.get(SIGNED)).toBe('sad');
+      expect(env.store.reactions.get(second.id).visitors.has(VISITOR)).toBe(false);
+      expect((await withCookies(env, 'GET', second.id, SIGNED, '')).json).toEqual({ counts: counts(0, 0, 0, 1), mine: 'sad' });
+
+      const again = await withCookies(env, 'GET', env.post.id, SIGNED, VISITOR);
+      expect(again.json).toEqual({ counts: counts(0, 1, 0, 0), mine: 'love' });
+    });
+
+    test('only a signed dl_vid together with a legacy dl_vprev moves anything', async () => {
+      const env = await reactSetup();
+      await env.react('love');
+      for (const [vid, prev] of [[VISITOR_LEGACY(), VISITOR], [SIGNED, SIGNED_OTHER], [SIGNED, 'bad;id'], [SIGNED, SIGNED]]) {
+        const res = await withCookies(env, 'GET', env.post.id, vid, prev);
+        expect(res.cookies).toBeUndefined();
+        expect(env.store.reactions.get(env.post.id).visitors.get(VISITOR)).toBe('love');
+      }
+      expect((await withCookies(env, 'GET', env.post.id, SIGNED_OTHER, '')).json.mine).toBeNull();
+    });
+
+    test('moves are rate limited per IP', async () => {
+      const env = await reactSetup();
+      await env.react('love');
+      for (let i = 0; i < 10; i += 1) await withCookies(env, 'GET', env.post.id, SIGNED, 'zzzzzzzzzzzz', undefined, '198.51.100.1');
+      const res = await withCookies(env, 'GET', env.post.id, SIGNED, VISITOR, undefined, '198.51.100.1');
+      expect(res.cookies).toBeUndefined();
+      expect(env.store.reactions.get(env.post.id).visitors.get(VISITOR)).toBe('love');
+    });
+
+    function VISITOR_LEGACY() { return 'mgx2k1legacy000000'; }
   });
 
   test('only same-site JSON with a known reaction, on published posts', async () => {

@@ -45,4 +45,29 @@ function sitemapResponse(xml, method = 'GET') {
   };
 }
 
-module.exports = { CACHE_SECONDS, buildSitemap, sitemapEntries, sitemapResponse };
+// /content-catalog.json for the traffic monitor: titles for the article IDs its reports show. Published posts only.
+function buildCatalog(items, siteUrl, generated) {
+  const posts = items
+    .filter((item) => item.status === 'published' && /^\d{10}$/.test(item.id))
+    .sort((a, b) => String(b.publishedAt || '').localeCompare(String(a.publishedAt || '')) || b.id.localeCompare(a.id));
+  return {
+    version: 1,
+    site: 'blog',
+    generated,
+    items: posts.map((post) => ({ type: 'article', id: post.id, title: String(post.title || '').slice(0, 200), url: `${siteUrl}/${post.id}` })),
+  };
+}
+
+function catalogResponse(catalog, method = 'GET') {
+  return {
+    statusCode: 200,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': `public, max-age=${CACHE_SECONDS}`,
+      'x-content-type-options': 'nosniff',
+    },
+    body: method === 'HEAD' ? '' : JSON.stringify(catalog),
+  };
+}
+
+module.exports = { CACHE_SECONDS, buildCatalog, buildSitemap, catalogResponse, sitemapEntries, sitemapResponse };

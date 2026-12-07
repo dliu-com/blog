@@ -406,6 +406,7 @@ export class BlogStack extends Stack {
         '20????????': postPageBehavior,
         'health': healthBehavior,
         'sitemap.xml': sitemapBehavior,
+        'content-catalog.json': sitemapBehavior,
       },
       domainNames: [domainName],
       certificate,

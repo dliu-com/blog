@@ -152,3 +152,44 @@ test('the Security tab has a STRIDE threat model, denial of wallet and a code re
   for (const id of ['F1', 'F2', 'F3', 'F4']) expect(docs).toContain(`['${id}', `);
   expect(docs).toContain('scripts/pentest.mjs');
 });
+
+describe('content analytics for the traffic monitor', () => {
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+
+  test('the dlt queue stub loads before the page script, from our own origin (the CSP forbids inline scripts)', () => {
+    const stub = fs.readFileSync(path.join(WEB, 'dlt-stub.js'), 'utf8');
+    expect(stub).toContain('window.dlt = window.dlt || function () { (window.dlt.q = window.dlt.q || []).push(arguments); };');
+    for (const file of ['index.html', 'docs.html']) {
+      const text = fs.readFileSync(path.join(WEB, file), 'utf8');
+      expect([file, text.indexOf('<script src="/dlt-stub.js"></script>') > 0, text.indexOf('/dlt-stub.js') < text.indexOf('traffic.dliu.com/t/s.js')]).toEqual([file, true, true]);
+    }
+  });
+
+  test('only a loaded published post declares its ID; every other route clears it; no hand-built URLs', () => {
+    const calls = [];
+    const source = app.match(/let declared;[\s\S]*?\n  }\n/)[0];
+    const run = new Function('window', `${source}; return declareContent;`);
+    const win = { dlt: (...args) => calls.push(args) };
+    const declare = run(win);
+    declare('2026102801');
+    declare('2026102801');
+    declare(null);
+    declare(null);
+    expect(calls).toEqual([['content', { type: 'article', id: '2026102801', root: 'article' }], ['content', null]]);
+    expect(() => run({})(null)).not.toThrow();
+    expect(app).toContain("if (!/^\\/\\d{10}\\/?$/.test(path)) declareContent(null);");
+    expect(app).toContain("if (!post) { declareContent(null); return notFound(me); }");
+    expect(app).not.toMatch(/traffic\.dliu\.com\/t\/(e|events)/);
+  });
+
+  test('in-site searches are reported once per query, trimmed to 100 characters, with the result count', () => {
+    const calls = [];
+    const source = app.match(/let searched;[\s\S]*?\n  }\n/)[0];
+    const report = new Function('window', `${source}; return reportSearch;`)({ dlt: (...args) => calls.push(args) });
+    report('trip', 2);
+    report('trip', 2);
+    report('x'.repeat(100), 0);
+    expect(calls).toEqual([['search', { q: 'trip', results: 2 }], ['search', { q: 'x'.repeat(100), results: 0 }]]);
+    expect(app).toContain("reportSearch(params.get('s').trim().slice(0, 100), posts.length)");
+  });
+});

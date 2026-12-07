@@ -142,6 +142,14 @@
   }
   const loadIndex = async () => (await loadJson('/content/index.json')) || { posts: [] };
 
+  // In-site searches go to the traffic monitor's private reports (once per query, not on every redraw).
+  let searched;
+  function reportSearch(q, results) {
+    if (searched === q || typeof window.dlt !== 'function') return;
+    searched = q;
+    try { window.dlt('search', { q, results }); } catch (e) { /* tracking never breaks the page */ }
+  }
+
   async function homePage(me) {
     const index = await loadIndex();
     const params = new URLSearchParams(location.search);
@@ -156,6 +164,7 @@
       posts = posts.filter((post) => search.split(/\s+/).every((word) => `${post.title} ${post.excerpt}`.toLowerCase().includes(word)));
       heading = t(`包含“${params.get('s').trim()}”的文章`, `Posts matching “${params.get('s').trim()}”`);
     }
+    if (search) reportSearch(params.get('s').trim().slice(0, 100), posts.length);
     setTitle(month || search ? heading : '');
     renderNav(me);
     redraw = () => homePage(me);
@@ -283,9 +292,19 @@
     return section;
   }
 
+  // Tells the traffic monitor which published article is on screen (null on every other page), by its stable post ID.
+  // Only posts that exist as public JSON reach this, so drafts and admin pages never declare an identity.
+  let declared;
+  function declareContent(id) {
+    if (declared === id || typeof window.dlt !== 'function') return;
+    declared = id;
+    try { window.dlt('content', id ? { type: 'article', id, root: 'article' } : null); } catch (e) { /* tracking never breaks the page */ }
+  }
+
   async function postPage(me, id) {
     const post = await loadJson(`/content/posts/${id}.json`);
-    if (!post) return notFound(me);
+    if (!post) { declareContent(null); return notFound(me); }
+    declareContent(post.status && post.status !== 'published' ? null : post.id);
     // Files the post doesn't show inline: pictures as a gallery, everything else as a list.
     const unused = (post.files || []).filter((file) => !post.body.includes(file.url));
     const pictures = unused.filter((file) => isImage(file.type));
@@ -737,6 +756,7 @@
   async function start() {
     redraw = start;
     const path = location.pathname;
+    if (!/^\/\d{10}\/?$/.test(path)) declareContent(null);
     if (path === '/admin' || path.startsWith('/admin/')) return adminPage();
     const me = await whoAmI();
     if (path === '/' || path === '/index.html') return homePage(me);

@@ -358,8 +358,24 @@
     return fragment;
   }
 
+  // Stable section keys for reading analytics: h2/h3 get an ID from their ASCII words ("s-first-steps"), or "s-<n>" when
+  // there are none, deduplicated. The "s-" prefix keeps post content from clashing with the page's own IDs.
+  function numberHeadings(fragment) {
+    const used = new Set();
+    let count = 0;
+    for (const heading of fragment.querySelectorAll ? fragment.querySelectorAll('h2, h3') : []) {
+      count += 1;
+      const slug = String(heading.textContent || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+      let id = slug ? `s-${slug}` : `s-${count}`;
+      for (let n = 2; used.has(id); n += 1) id = `${slug ? `s-${slug}` : `s-${count}`}-${n}`;
+      used.add(id);
+      heading.setAttribute('id', id);
+    }
+    return fragment;
+  }
+
   function render(source, doc = root.document) {
-    return renderBlocks(parse(source), doc);
+    return numberHeadings(renderBlocks(parse(source), doc));
   }
 
   const api = { parse, parseInline, render, safeUrl };

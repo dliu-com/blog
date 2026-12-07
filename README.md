@@ -171,6 +171,7 @@ The DynamoDB tables and the content bucket are **retained** when the stack is de
 - Signed-in authors also see who reacted: `GET /api/posts/<postId>/reactions` (website session only, never the Microsoft API) lists each visitor ID, reaction and time, and the page links each ID to `https://traffic.dliu.com/visitor?visitor=<id>` in the private traffic monitor. Guests and readers only get counts and their own reaction.
 - Publishing, editing or unpublishing a post rewrites `content/posts/<postId>.json`. It also rebuilds `content/index.json` from DynamoDB.
 - `/sitemap.xml` is not a file: its own behaviour (cache policy keyed on nothing, nothing forwarded) asks the Lambda, which lists `/`, `/docs` and every published post `/<postId>` from DynamoDB (`lambda/api/sitemap.js`), with the last update date as `lastmod` (the newest post's for `/`). CloudFront keeps it for an hour, so publishing or unpublishing reaches the sitemap within an hour, with nothing to regenerate. It leaves out drafts, `/admin`, `/auth/*`, `/api/*`, `/health`, `/content/*`, `/media/*`, the machine guides `/docs/*.md`, the `/?s=` and `/?m=` views (their canonical is `/`) and every redirecting address. `test/sitemap.test.js` covers it.
+- `/content-catalog.json` (same behaviour and one-hour cache) lists the published posts as `{type:'article', id, title, url}` for the traffic monitor's private content reports (`lambda/api/sitemap.js`, `buildCatalog`). Post pages declare their ID with `dlt('content', …)` (`declareContent` in `web/app.js`, after `web/dlt-stub.js`), h2/h3 get stable `s-…` ids (`web/markdown.js`), and in-site searches go through `dlt('search', …)`. The Blog never mints `dl_vid`; `/api/reactions` moves reactions from a legacy `dl_vprev` to the signed `dl_vid` once (`migrateVisitor`) and clears `dl_vprev`.
 
 ## Routes and old links
 
@@ -184,6 +185,7 @@ The DynamoDB tables and the content bucket are **retained** when the stack is de
 | `/docs#health`, `/docs/health.md` | How status.dliu.com tests the site (the Health tab for people, Markdown for machines); `/docs/health` → 301 `/docs#health` |
 | `/health` | Health check for status.dliu.com (`application/health+json`). `/health/` redirects to it. |
 | `/sitemap.xml` | Sitemap for search engines, built by the Lambda from the published posts (see below) |
+| `/content-catalog.json` | Published posts' IDs and titles for the traffic monitor (private analytics) |
 | `/robots.txt` | Allows everything and points to the sitemap (`web/robots.txt`) |
 | `/posts/<postId>` | `/<postId>` (301) |
 | `/2025/04/` | `/?m=202504` (301) |

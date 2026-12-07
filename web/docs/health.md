@@ -90,6 +90,8 @@ A guest can't test anything that needs the owner's Microsoft sign-in or that cha
 - Uploading pictures and files to a post, and deleting them.
 - The managed Microsoft API for AI agents (it needs a Microsoft access token; see /docs/api.md).
 - Sending a reaction (a write) and its rate limit.
+- Moving a visitor's reactions after the visitor ID is upgraded (`dl_vprev`; it needs a real legacy cookie) and the private reading reports in the traffic monitor (the collector lives in another app).
+- `/content-catalog.json` is covered by the unit tests, not by a live guest check.
 - Clearing CloudFront's copy of deleted or changed media (it runs after the owner deletes something).
 - The link preview of a particular post (posts can be unpublished or deleted).
 

@@ -81,6 +81,24 @@ describe('/sitemap.xml', () => {
     expect(buildSitemap([], 'https://example.com/?a&b')).toContain('<loc>https://example.com/?a&amp;b/</loc>');
   });
 
+  test('/content-catalog.json lists published posts only, as articles with title and canonical URL', async () => {
+    const { call, create, update } = setup();
+    const published = await create({ title: 'Public <b>post</b>', content: 'x' });
+    await create({ title: 'Secret draft', content: 'y' });
+    await update(published.id, { status: 'published' });
+    const res = await call('GET', '/content-catalog.json', { signedIn: false, headers: { cookie: 'x=1' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers).toMatchObject({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=3600' });
+    expect(JSON.parse(res.body)).toEqual({
+      version: 1, site: 'blog', generated: new Date(NOW).toISOString(),
+      items: [{ type: 'article', id: published.id, title: 'Public <b>post</b>', url: `${SITE_URL}/${published.id}` }],
+    });
+    expect(res.body).not.toContain('Secret');
+    expect((await call('POST', '/content-catalog.json', { signedIn: false })).statusCode).toBe(405);
+    await update(published.id, { status: 'draft' });
+    expect(JSON.parse((await call('GET', '/content-catalog.json', { signedIn: false })).body).items).toEqual([]);
+  });
+
   test('robots.txt allows crawling and points to the sitemap; the static placeholder is gone', () => {
     const web = path.join(__dirname, '..', 'web');
     expect(fs.readFileSync(path.join(web, 'robots.txt'), 'utf8')).toBe('User-agent: *\nAllow: /\n\nSitemap: https://blog.dliu.com/sitemap.xml\n');

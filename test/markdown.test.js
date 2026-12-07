@@ -12,7 +12,13 @@ function node(tag) {
     attrs,
     append(...items) { children.push(...items); },
     setAttribute(name, value) { attrs[name] = String(value); },
-    set textContent(value) { children.length = 0; children.push({ html: () => escape(value) }); },
+    set textContent(value) { children.length = 0; children.push({ html: () => escape(value), text: () => String(value) }); },
+    get textContent() { return children.map((child) => child.text()).join(''); },
+    querySelectorAll(selector) {
+      const tags = selector.split(',').map((part) => part.trim());
+      return children.flatMap((child) => [...(child.tag ? [child] : []), ...(child.querySelectorAll ? [...child.querySelectorAll(selector)] : [])]).filter((child) => tags.includes(child.tag));
+    },
+    text() { return this.textContent; },
     html() {
       const inner = children.map((child) => child.html()).join('');
       if (!tag) return inner;
@@ -24,7 +30,7 @@ function node(tag) {
 const doc = {
   createElement: node,
   createDocumentFragment: () => node(''),
-  createTextNode: (text) => ({ html: () => escape(text) }),
+  createTextNode: (text) => ({ html: () => escape(text), text: () => String(text) }),
 };
 const render = (source) => md.render(source, doc).html();
 
@@ -138,4 +144,10 @@ describe('videos from video.dliu.com', () => {
     }
     expect(render('https://video.dliu.com/2025010100\nmore text')).not.toContain('<iframe');
   });
+});
+
+test('h2 and h3 get stable section IDs for reading analytics: ASCII words, "s-<n>" otherwise, never repeated', () => {
+  expect(render('# Title\n\n## First steps!\n\n### 你好\n\n## First steps\n\n#### Deep\n\n## <b>x</b>')).toBe(
+    '<h1>Title</h1><h2 id="s-first-steps">First steps!</h2><h3 id="s-2">你好</h3><h2 id="s-first-steps-2">First steps</h2><h4>Deep</h4><h2 id="s-b-x-b">&lt;b&gt;x&lt;/b&gt;</h2>',
+  );
 });

@@ -7,9 +7,8 @@ const crypto = require('crypto');
 
 const REACTIONS = ['like', 'love', 'haha', 'sad'];
 const VISITOR_COOKIE = 'dl_vid';
-// Same format and lifetime as the traffic monitor's visitor-id function.
+// The traffic monitor's visitor IDs: 8 to 40 characters.
 const VISITOR_ID = /^[a-z0-9]{8,40}$/;
-const VISITOR_SECONDS = 31536000;
 // Changes allowed per IP address per hour, across all posts. Stops one machine from clearing its
 // cookie in a loop to inflate counts; it can't stop someone with many addresses.
 const RATE_LIMIT = 60;
@@ -26,19 +25,20 @@ function parseReaction(body) {
   return reaction;
 }
 
-// Time in base 36 and 16 random characters, like the traffic monitor's IDs (but from a secure source).
-function newVisitorId(now = Date.now()) {
-  const chars = '0123456789abcdefghijklmnopqrstuvwxyz';
-  return now.toString(36) + Array.from({ length: 16 }, () => chars[crypto.randomInt(chars.length)]).join('');
-}
+// The traffic monitor's viewer function issues dl_vid (signed, 40 characters starting with "s") and, when it replaces
+// a legacy unsigned ID, also dl_vprev with the old one. The blog never creates a visitor ID itself.
+const VISITOR_PREV_COOKIE = 'dl_vprev';
+const isSignedVisitor = (id) => /^s[a-z0-9]{39}$/.test(id);
+// The old ID is a legacy one: valid format, and not itself a signed ID.
+const isLegacyVisitor = (id) => VISITOR_ID.test(id) && !isSignedVisitor(id);
 
-// Shared across the root domain's subdomains, like the traffic monitor's cookie.
-function visitorCookie(id, siteUrl, rootDomain) {
+// Expires dl_vprev once the reactions have moved, with the same attributes it was set with.
+function clearPrevCookie(siteUrl, rootDomain) {
   const url = new URL(siteUrl);
   const host = url.hostname.toLowerCase();
   const root = String(rootDomain || '').toLowerCase();
   const domain = root && (host === root || host.endsWith(`.${root}`)) ? `Domain=.${root}; ` : '';
-  return `${VISITOR_COOKIE}=${id}; ${domain}Path=/; Max-Age=${VISITOR_SECONDS}; ${url.protocol === 'https:' ? 'Secure; ' : ''}HttpOnly; SameSite=Lax`;
+  return `${VISITOR_PREV_COOKIE}=; ${domain}Path=/; Max-Age=0; ${url.protocol === 'https:' ? 'Secure; ' : ''}HttpOnly; SameSite=Lax`;
 }
 
 // IP addresses are only kept hashed, in rate-limit windows that expire.
@@ -51,5 +51,5 @@ function toCounts(item) {
 
 module.exports = {
   RATE_LIMIT, RATE_WINDOW_SECONDS, REACTIONS, ReactionInputError, VISITOR_COOKIE, VISITOR_ID,
-  newVisitorId, parseReaction, toCounts, viewerKey, visitorCookie,
+  VISITOR_PREV_COOKIE, clearPrevCookie, isLegacyVisitor, isSignedVisitor, parseReaction, toCounts, viewerKey,
 };

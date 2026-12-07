@@ -9,7 +9,7 @@ const ROUTES = require('./routes.json');
 const reactions = require('./reactions');
 const { createTemplateLoader, renderPostPage } = require('./page');
 const { checkHealth, createHealthChecks, healthResponse } = require('./health');
-const { buildSitemap, sitemapResponse } = require('./sitemap');
+const { buildCatalog, buildSitemap, catalogResponse, sitemapResponse } = require('./sitemap');
 const {
   BadRequest, FILE_ID, MAX_FILES, MAX_POSTS_PER_DAY, POST_ID, buildIndex, compareSummaries, derive, newFileId, nextPostNumber, postIdFor, postIdPrefix,
   parsePostUpdate, parseUpload, toApiPost, toPublicPost, toSummary,
@@ -129,15 +129,47 @@ function createHandler(deps = {}) {
   }
 
   // Readers' reactions: GET the counts and your own; POST {"reaction": "love"} or {"reaction": null}.
-  // The visitor is the dl_vid cookie (set here if the browser has none yet). No sign-in.
+  // Moves the reactions of a visitor's legacy dl_vid (sent as dl_vprev) to the signed dl_vid that replaced it.
+  // Both HttpOnly cookies must come from the same browser, and legacy IDs are unguessable. Where the new ID already
+  // reacted to a post, that reaction stays and the old one is dropped. Each step is safe to repeat, so a half-done
+  // run is finished by the next request, which still carries dl_vprev. Returns true when every post is settled.
+  async function migrateVisitor(oldId, newId) {
+    const published = (await store.listPosts()).filter((post) => post.status === 'published' && POST_ID.test(post.id));
+    for (const { id: postId } of published) {
+      const old = (await store.getReactions(postId, oldId)).mine;
+      if (!old) continue;
+      const current = (await store.getReactions(postId, newId)).mine;
+      try {
+        if (!current) await store.setReaction(postId, newId, null, old, isoNow());
+        await store.setReaction(postId, oldId, old, null, isoNow());
+      } catch (error) {
+        if (!(error instanceof Conflict)) throw error;
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // The visitor is the dl_vid cookie that the traffic monitor's CloudFront function sets; the blog never creates one.
+  // No sign-in.
   async function reactionsApi(method, parts, event) {
     const [, postId] = parts;
     if (parts.length !== 2 || !POST_ID.test(postId)) throw new NotFound('Not found');
-    const cookie = auth.parseCookies(event)[reactions.VISITOR_COOKIE] || '';
+    const cookies = auth.parseCookies(event);
+    const cookie = cookies[reactions.VISITOR_COOKIE] || '';
     const known = reactions.VISITOR_ID.test(cookie) ? cookie : '';
+    const previous = cookies[reactions.VISITOR_PREV_COOKIE] || '';
+    let clearPrev = [];
+    if (reactions.isSignedVisitor(known) && reactions.isLegacyVisitor(previous)) {
+      // Scanning the posts is the only costly step, so it is rate limited per IP like reactions are.
+      const span = reactions.RATE_WINDOW_SECONDS;
+      const windowStart = Math.floor(clock() / 1000 / span) * span;
+      const allowed = await store.countRequest(reactions.viewerKey(`migrate:${header(event, 'x-blog-viewer')}`), windowStart, 10, windowStart + 2 * span);
+      if (allowed && await migrateVisitor(previous, known)) clearPrev = [reactions.clearPrevCookie(process.env.SITE_URL, process.env.ROOT_DOMAIN)];
+    }
     if (method === 'GET') {
       const { counts, mine } = await store.getReactions(postId, known);
-      return json(200, { counts: reactions.toCounts(counts), mine });
+      return json(200, { counts: reactions.toCounts(counts), mine }, clearPrev.length ? clearPrev : undefined);
     }
     if (method !== 'POST') throw new HttpError(405, 'Method not allowed');
     requireSameOrigin(event);
@@ -150,13 +182,14 @@ function createHandler(deps = {}) {
     }
     const post = await store.getPost(postId);
     if (!post || post.status !== 'published') throw new NotFound('Post not found');
+    if (!known) throw new BadRequest('Please reload the page and try again.');
     // x-blog-viewer is the viewer's IP, set by the CloudFront function (a viewer can't send its own).
     const span = reactions.RATE_WINDOW_SECONDS;
     const windowStart = Math.floor(clock() / 1000 / span) * span;
     const allowed = await store.countRequest(reactions.viewerKey(header(event, 'x-blog-viewer')), windowStart, reactions.RATE_LIMIT, windowStart + 2 * span);
     if (!allowed) throw new HttpError(429, 'Too many reactions from your network. Please try again later.');
 
-    const visitor = known || reactions.newVisitorId(clock());
+    const visitor = known;
     for (let attempt = 0; ; attempt += 1) {
       const { mine } = await store.getReactions(postId, visitor);
       if (mine === reaction) break;
@@ -169,8 +202,7 @@ function createHandler(deps = {}) {
       }
     }
     const { counts, mine } = await store.getReactions(postId, visitor);
-    const cookies = known ? undefined : [reactions.visitorCookie(visitor, process.env.SITE_URL, process.env.ROOT_DOMAIN)];
-    return json(200, { counts: reactions.toCounts(counts), mine }, cookies);
+    return json(200, { counts: reactions.toCounts(counts), mine }, clearPrev.length ? clearPrev : undefined);
   }
 
   // caller is the Microsoft API user for managed requests (already authorized for this route), else undefined.
@@ -361,6 +393,11 @@ function createHandler(deps = {}) {
         return healthResponse(await checkHealth(healthChecks), method);
       }
       // Search engines' list of public pages; like /health, it reads nothing from the request.
+      // Titles for the traffic monitor's content reports: published posts only, like the sitemap.
+      if (path === '/content-catalog.json') {
+        if (method !== 'GET' && method !== 'HEAD') return json(405, { error: 'Method not allowed' });
+        return catalogResponse(buildCatalog(await store.listPosts(), siteUrl, isoNow()), method);
+      }
       if (path === '/sitemap.xml') {
         if (method !== 'GET' && method !== 'HEAD') return json(405, { error: 'Method not allowed' });
         return sitemapResponse(buildSitemap(await store.listPosts(), siteUrl), method);
