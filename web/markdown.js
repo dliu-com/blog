@@ -298,7 +298,11 @@
         case 'image':
           el = doc.createElement('img');
           el.setAttribute('src', node.src);
-          el.setAttribute('alt', node.alt);
+          // ![flag: Name](url) is a small inline picture beside the text, like an emoji.
+          if (/^flag:\s*\S/i.test(node.alt)) {
+            el.setAttribute('alt', node.alt.replace(/^flag:\s*/i, '') + ' flag');
+            el.setAttribute('class', 'inline-flag');
+          } else el.setAttribute('alt', node.alt);
           if (node.title) el.setAttribute('title', node.title);
           el.setAttribute('loading', 'lazy');
           break;

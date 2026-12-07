@@ -151,3 +151,10 @@ test('h2 and h3 get stable section IDs for reading analytics: ASCII words, "s-<n
     '<h1>Title</h1><h2 id="s-first-steps">First steps!</h2><h3 id="s-2">你好</h3><h2 id="s-first-steps-2">First steps</h2><h4>Deep</h4><h2 id="s-b-x-b">&lt;b&gt;x&lt;/b&gt;</h2>',
   );
 });
+
+test('![flag: Name](url) is a small inline image; ordinary images are unchanged', () => {
+  expect(render('Lai — ![flag: Chinese Taipei](https://a.example/f.svg) — 6–1')).toBe(
+    '<p>Lai — <img src="https://a.example/f.svg" alt="Chinese Taipei flag" class="inline-flag" loading="lazy"></img> — 6–1</p>',
+  );
+  expect(render('![A flag: here](https://a.example/f.svg)')).toBe('<p><img src="https://a.example/f.svg" alt="A flag: here" loading="lazy"></img></p>');
+});
