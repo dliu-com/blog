@@ -53,6 +53,19 @@ test('nothing runs without traffic: one on-demand function, no servers', () => {
   template.hasResourceProperties('AWS::Lambda::Url', { AuthType: 'AWS_IAM' });
 });
 
+test('the blog API may invoke only the named Traffic sign-in marker', () => {
+  template.hasResourceProperties('AWS::Lambda::Function', {
+    Handler: 'index.handler',
+    Environment: { Variables: Match.objectLike({ TRAFFIC_SIGNED_IN_FUNCTION: 'dliu-traffic-signed-in' }) },
+  });
+  const policies = Object.values(template.findResources('AWS::IAM::Policy')) as any[];
+  const invokes = policies.flatMap((p) => p.Properties.PolicyDocument.Statement)
+    .filter((st: any) => ([] as string[]).concat(st.Action).includes('lambda:InvokeFunction'));
+  expect(invokes).toHaveLength(1);
+  expect(JSON.stringify(invokes[0].Resource)).toContain(':function:dliu-traffic-signed-in');
+  expect(JSON.stringify(invokes[0].Resource)).not.toContain('function:*');
+});
+
 test('content bucket is private, kept, and expires abandoned uploads', () => {
   template.hasResource('AWS::S3::Bucket', {
     DeletionPolicy: 'Retain',

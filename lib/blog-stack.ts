@@ -22,6 +22,7 @@ import {
   aws_s3_deployment as s3deploy,
   aws_sqs as sqs,
   aws_ssm as ssm,
+  ArnFormat,
   CfnOutput,
   Duration,
   Fn,
@@ -147,6 +148,7 @@ export class BlogStack extends Stack {
         CONTENT_BUCKET: contentBucket.bucketName,
         PARAMETER_PREFIX,
         SHARED_TENANT_PARAMETER,
+        TRAFFIC_SIGNED_IN_FUNCTION: 'dliu-traffic-signed-in',
       },
       logGroup: new logs.LogGroup(this, 'ApiLogs', {
         retention: logs.RetentionDays.THREE_MONTHS,
@@ -182,6 +184,10 @@ export class BlogStack extends Stack {
       actions: ['kms:Decrypt'],
       resources: ['*'],
       conditions: { StringEquals: { 'kms:ViaService': `ssm.${this.region}.amazonaws.com` } },
+    }));
+    apiHandler.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['lambda:InvokeFunction'],
+      resources: [this.formatArn({ service: 'lambda', resource: 'function', resourceName: 'dliu-traffic-signed-in', arnFormat: ArnFormat.COLON_RESOURCE_NAME })],
     }));
     const functionUrl = apiHandler.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.AWS_IAM });
 

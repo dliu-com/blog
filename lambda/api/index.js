@@ -10,6 +10,7 @@ const reactions = require('./reactions');
 const { createTemplateLoader, renderPostPage } = require('./page');
 const { checkHealth, createHealthChecks, healthResponse } = require('./health');
 const { buildCatalog, buildSitemap, catalogResponse, sitemapResponse } = require('./sitemap');
+const { reportSignedIn } = require('./traffic-signin');
 const {
   BadRequest, FILE_ID, MAX_FILES, MAX_POSTS_PER_DAY, POST_ID, buildIndex, compareSummaries, derive, newFileId, nextPostNumber, postIdFor, postIdPrefix,
   parsePostUpdate, parseUpload, toApiPost, toPublicPost, toSummary,
@@ -86,6 +87,7 @@ function createHandler(deps = {}) {
   const loadTemplate = deps.loadTemplate || createTemplateLoader();
   const healthChecks = deps.healthChecks || createHealthChecks({ loadConfig: getConfig });
   const fetchImpl = deps.fetchImpl || ((...args) => fetch(...args));
+  const notifyTraffic = deps.reportSignedIn || reportSignedIn;
   const clock = deps.now || Date.now;
   const isoNow = () => new Date(clock()).toISOString();
 
@@ -413,6 +415,20 @@ function createHandler(deps = {}) {
         }
         if (path === '/auth/callback') {
           const result = await auth.finishLogin(event, config, siteUrl, { fetchImpl, now: clock() });
+          if (result.location) {
+            const cookies = auth.parseCookies(event);
+            if (cookies.dl_vid) {
+              try {
+                const error = await notifyTraffic({
+                  vid: cookies.dl_vid,
+                  prev: cookies.dl_vprev,
+                });
+                if (error) console.warn(JSON.stringify({ message: 'Traffic sign-in reporting failed', error }));
+              } catch {
+                console.warn(JSON.stringify({ message: 'Traffic sign-in reporting failed', error: 'invoke' }));
+              }
+            }
+          }
           return result.location ? redirect(result.location, result.cookies) : errorPage(result.status, result.error, result.cookies);
         }
         return json(404, { error: 'Not found' });
